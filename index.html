@@ -164,7 +164,7 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
       <button type="button" class="ghost" id="btn-none">모두 빼기</button>
     </div>
     <div class="add">
-      <input type="text" id="custom" maxlength="4" enterkeyhint="done" placeholder="낱말 직접 넣기 · 4글자까지 (예: 아이 이름)" aria-label="낱말 직접 넣기, 4글자까지">
+      <input type="text" id="custom" maxlength="4" enterkeyhint="done" placeholder="직접 넣기 · 4칸까지 (예: 도하, ㅇ아ㅏ)" aria-label="낱말이나 자음·모음 직접 넣기, 4칸까지">
       <button type="button" id="btn-add">담기</button>
     </div>
     <p class="msg" id="addMsg" aria-live="polite"></p>
@@ -272,13 +272,18 @@ const UI_FONT = '"IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", san
 
 /* 한글 */
 function split(ch){ const i = ch.charCodeAt(0) - 0xAC00; return { cho:CHO[Math.floor(i/588)], jung:JUNG[Math.floor((i%588)/28)], jong:JONG[i%28] }; }
-function hasBatchim(w){ return [...w].some(ch => (ch.charCodeAt(0) - 0xAC00) % 28 !== 0); }
+const isSyl = ch => { const i = ch.charCodeAt(0) - 0xAC00; return i >= 0 && i <= 11171; };
+// 낱자(ㄱ, ㅏ처럼 글자가 아닌 자음·모음 하나)도 넣을 수 있어요
+const LONE_C = new Set([...CHO, ...Object.keys(CLUSTER)]);
+const LONE_V = new Set(JUNG);
+const isLone = ch => LONE_C.has(ch) || LONE_V.has(ch);
+function hasBatchim(w){ return [...w].some(ch => isSyl(ch) && (ch.charCodeAt(0) - 0xAC00) % 28 !== 0); }
 function josa(w, withB, without){ const c = w.charCodeAt(w.length-1) - 0xAC00; return w + ((c >= 0 && c <= 11171 && c % 28) ? withB : without); }
 const MAX_LEN = 4;   // 자석 크기 그대로 A4에 들어가는 글자 수
 function checkWord(w){
   if (!w) return "낱말을 넣어 주세요.";
-  if ([...w].length > MAX_LEN) return `${MAX_LEN}글자까지만 넣을 수 있어요. 더 길면 자석 크기로는 A4 종이에서 잘려요.`;
-  for (const ch of w){ const i = ch.charCodeAt(0) - 0xAC00; if (i < 0 || i > 11171) return `‘${ch}’는 한글 글자가 아니에요. 한글로만 넣어 주세요.`; }
+  if ([...w].length > MAX_LEN) return `${MAX_LEN}칸(글자·자음·모음)까지만 넣을 수 있어요. 더 길면 자석 크기로는 A4 종이에서 잘려요.`;
+  for (const ch of w){ if (!isSyl(ch) && !isLone(ch)) return `‘${ch}’는 넣을 수 없어요. 한글 글자나 자음·모음(ㄱ, ㅏ)만 넣어 주세요.`; }
   return "";
 }
 
@@ -303,7 +308,17 @@ function rowOf(list, d){
   return { ps, w:x, h };
 }
 const shiftAll = (ps, dx, dy) => ps.forEach(p => { p.x += dx; p.y += dy; });
+function layoutLone(ch, d, opt){
+  if (LONE_C.has(ch)){ const r = rowOf((CLUSTER[ch] ? [...CLUSTER[ch]] : [ch]).flatMap(c => consList(c, opt)), d); return { w:r.w, h:r.h, pieces:r.ps }; }
+  if (!MIX[ch]){ const P = piece(ch, "v", d); return { w:P.w, h:P.h, pieces:[P] }; }
+  const [hv, vv] = MIX[ch], H = piece(hv, "v", d), V = piece(vv, "v", d);
+  const h = Math.max(H.h, V.h);
+  H.x = 0; H.y = (h - H.h)/2 + V.h*0.2; V.x = H.w + d.gap; V.y = (h - V.h)/2;
+  H.y = Math.min(H.y, h - H.h);
+  return { w:V.x + V.w, h, pieces:[H, V] };
+}
 function layoutSyllable(ch, d, opt){
+  if (!isSyl(ch)) return layoutLone(ch, d, opt);
   const s = split(ch), v = s.jung;
   const ini = rowOf(consList(s.cho, opt), d);
   let top = [], topW, topH;
@@ -439,7 +454,7 @@ function text(ctx, k, str, x, y, size, color, weight, align){
 // 카드 한 칸: 위는 자석 자리, 남는 자리에 그림 칸
 function drawCard(ctx, k, item, area, st){
   const {x,y,w,h} = area, L = item.layout;
-  text(ctx, k, `${item.place} · ${item.batchim ? "받침 있는 낱말" : "받침 없는 낱말"}`, x+2, y+4, 3.4, "#7A8580", 600);
+  text(ctx, k, `${item.place} · ${[...item.word].some(isLone) ? "자음·모음 놀이" : item.batchim ? "받침 있는 낱말" : "받침 없는 낱말"}`, x+2, y+4, 3.4, "#7A8580", 600);
   const avail = h - 12;
   const boxH = st.draw ? Math.min(52, avail - L.h - 10) : 0;
   const useBox = boxH >= 24;
@@ -503,7 +518,7 @@ function fillDims(d){ DK.forEach(key => $("d-"+key).value = d[key]); }
 function val(name){ return document.querySelector(`input[name=${name}]:checked`).value; }
 
 function colorWord(word){
-  return [...word].map(ch => { const s = split(ch); return `<span class="c">${s.cho}</span><span class="v">${s.jung}</span>${s.jong ? `<span class="c">${s.jong}</span>` : ""}`; }).join(" ");
+  return [...word].map(ch => { if (!isSyl(ch)) return `<span class="${LONE_V.has(ch) ? "v" : "c"}">${ch}</span>`; const s = split(ch); return `<span class="c">${s.cho}</span><span class="v">${s.jung}</span>${s.jong ? `<span class="c">${s.jong}</span>` : ""}`; }).join(" ");
 }
 function passFilter(c){ const f = val("batchim"); return f === "all" || (f === "yes") === c.batchim; }
 function renderTabs(){
@@ -621,7 +636,7 @@ function addCustom(){
   if (L.w > WIDE.w){ m.textContent = `‘${josa(w,"’은","’는")} 지금 자석 크기로는 A4 종이에서 잘려요. 더 짧은 낱말을 넣어 주세요.`; return; }
   const b = hasBatchim(w);
   picked.push({ word:w, place:"우리 집 낱말", batchim:b }); $("custom").value = "";
-  m.textContent = `‘${josa(w,"’을","’를")} 담았어요. ${b ? "받침 있는" : "받침 없는"} 낱말이에요.`; m.classList.add("ok");
+  m.textContent = `‘${josa(w,"’을","’를")} 담았어요. ${[...w].some(isLone) ? "자음·모음 조각도 그대로 들어가요." : (b ? "받침 있는" : "받침 없는") + " 낱말이에요."}`; m.classList.add("ok");
   update();
 }
 $("btn-add").addEventListener("click", addCustom);
